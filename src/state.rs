@@ -184,6 +184,12 @@ impl QueryTab {
         self.path.is_some() && self.editor.text() != self.saved
     }
 
+    /// Whether closing the tab would lose text that is in no file.
+    pub fn unsaved(&self) -> bool {
+        let text = self.editor.text();
+        !text.trim().is_empty() && text != self.saved
+    }
+
     /// The result table shown, if any.
     pub fn result(&self) -> Option<&DataTable> {
         self.response.as_ref()?.tables.get(self.table)
@@ -543,7 +549,7 @@ fn tab_key(state: &mut AppState, key: &KeyEvent) -> Option<Vec<Effect>> {
         state.tab = state.tabs.len() - 1;
         state.focus = Focus::Editor;
     } else if ctrl(key, 'w') {
-        if state.current().modified() {
+        if state.current().unsaved() {
             state.dialog = Some(Dialog::ConfirmClose);
         } else {
             close_tab(state);
@@ -1645,6 +1651,20 @@ mod tests {
 
         press_with(&mut state, KeyCode::Char('w'), KeyModifiers::CONTROL);
         assert_eq!(state.tabs.len(), 1);
+    }
+
+    #[test]
+    fn asks_before_closing_a_query_that_was_never_saved() {
+        let (mut state, _) = AppState::new();
+        press_with(&mut state, KeyCode::Char('t'), KeyModifiers::CONTROL);
+        press(&mut state, KeyCode::Char('i'));
+        typed(&mut state, "StormEvents");
+
+        press_with(&mut state, KeyCode::Char('w'), KeyModifiers::CONTROL);
+        assert_eq!(state.dialog, Some(Dialog::ConfirmClose));
+        press(&mut state, KeyCode::Esc);
+        assert_eq!(state.tabs.len(), 2);
+        assert_eq!(state.current().editor.text(), "StormEvents");
     }
 
     #[test]
