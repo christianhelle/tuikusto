@@ -7,6 +7,9 @@ param(
   [switch]$Help
 )
 
+# Stop at the first failure rather than reporting a broken install as complete
+$ErrorActionPreference = "Stop"
+
 $GitHubRepo = "christianhelle/tuikusto"
 $BinaryName = "kusto.exe"
 $DocumentationUrl = "https://github.com/christianhelle/tuikusto"
@@ -116,7 +119,17 @@ function Get-LatestRelease
   Write-Info "Fetching latest release information..."
 
   $apiUrl = "https://api.github.com/repos/$GitHubRepo/releases/latest"
-  $response = Invoke-RestMethod -Uri $apiUrl -ErrorAction Stop
+  try
+  {
+    $response = Invoke-RestMethod -Uri $apiUrl -ErrorAction Stop
+  } catch
+  {
+    throw "Could not find the latest release of $GitHubRepo at $apiUrl. $($_.Exception.Message)"
+  }
+  if ([string]::IsNullOrWhiteSpace($response.tag_name))
+  {
+    throw "The latest release of $GitHubRepo has no tag."
+  }
   return $response.tag_name
 }
 
@@ -143,7 +156,7 @@ function Get-ArchiveName
   }
 }
 
-function Install-Termos
+function Install-Tuikusto
 {
   param(
     [string]$ResolvedVersion,
@@ -241,7 +254,7 @@ function Main
   $resolvedVersion = if ([string]::IsNullOrWhiteSpace($Version)) { Get-LatestRelease } else { $Version }
   Write-Info "Installing release: $resolvedVersion"
 
-  $binaryPath = Install-Termos -ResolvedVersion $resolvedVersion -TargetDir $InstallDir
+  $binaryPath = Install-Tuikusto -ResolvedVersion $resolvedVersion -TargetDir $InstallDir
 
   if ($AddToPath)
   {
@@ -254,4 +267,12 @@ function Main
   Write-Info "Documentation: $DocumentationUrl"
 }
 
-Main
+try
+{
+  Main
+} catch
+{
+  # No exit here: piped into iex, it would close the user's shell
+  Write-ErrorMessage $_.Exception.Message
+  Write-ErrorMessage "Installation failed."
+}
