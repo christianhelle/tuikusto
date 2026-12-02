@@ -460,4 +460,40 @@ mod tests {
     fn explains_a_failed_request_in_plain_text() {
         assert_eq!(parse_error("  Unauthorized\n"), "Unauthorized");
     }
+
+    /// Runs against a real cluster named by `KUSTO_TEST_CLUSTER`, with `az login`:
+    /// `KUSTO_TEST_CLUSTER=https://help.kusto.windows.net cargo test -- --ignored`
+    #[tokio::test]
+    #[ignore]
+    async fn talks_to_a_real_cluster() {
+        let cluster = std::env::var("KUSTO_TEST_CLUSTER").expect("KUSTO_TEST_CLUSTER");
+        let credential = azure_identity::DeveloperToolsCredential::new(None).unwrap();
+        let kusto = Kusto::new(credential);
+
+        let databases = kusto
+            .execute(&cluster, "NetDefaultDB", ".show databases")
+            .await
+            .unwrap();
+        let names = crate::schema::parse_databases(&databases.tables).unwrap();
+        assert!(!names.is_empty());
+
+        let schema = kusto
+            .execute(&cluster, &names[0], &crate::schema::show_schema(&names[0]))
+            .await
+            .unwrap();
+        crate::schema::parse_schema(&schema.tables).unwrap();
+
+        let response = kusto
+            .execute(&cluster, &names[0], "print n=1, d=dynamic({\"k\":[1]})")
+            .await
+            .unwrap();
+        assert_eq!(response.tables[0].rows[0][0], json!(1));
+        assert!(response.stats.execution_time.is_some());
+
+        let error = kusto
+            .execute(&cluster, &names[0], "print x | where y > 1")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("SEM0100"), "{error}");
+    }
 }
