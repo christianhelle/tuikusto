@@ -20,6 +20,10 @@ mod kusto;
 mod management;
 #[allow(dead_code)]
 mod schema;
+#[cfg(test)]
+mod testing;
+#[allow(dead_code)]
+mod tree;
 #[allow(dead_code)]
 mod vim;
 
