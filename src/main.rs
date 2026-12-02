@@ -1,6 +1,8 @@
 #[allow(dead_code)]
 mod arm;
 #[allow(dead_code)]
+mod cache;
+#[allow(dead_code)]
 mod clipboard;
 #[allow(dead_code)]
 mod complete;
