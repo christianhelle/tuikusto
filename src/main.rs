@@ -5,6 +5,8 @@ mod credential;
 #[allow(dead_code)] // Used once the query editor is drawn
 mod editor;
 #[allow(dead_code)]
+mod management;
+#[allow(dead_code)]
 mod vim;
 
 use clap::Parser;

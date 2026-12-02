@@ -1173,6 +1173,8 @@ dependencies = [
  "azure_core",
  "clap",
  "crossterm",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 
