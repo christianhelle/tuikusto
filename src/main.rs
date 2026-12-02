@@ -7,6 +7,8 @@ mod credential;
 #[allow(dead_code)] // Used once the query editor is drawn
 mod editor;
 #[allow(dead_code)]
+mod grid;
+#[allow(dead_code)]
 mod kql;
 #[allow(dead_code)]
 mod kusto;
