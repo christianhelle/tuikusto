@@ -44,7 +44,8 @@ use crate::arm::Arm;
 use crate::cache::{ClusterCache, SessionCache};
 use crate::credential::{CachedCredential, MANAGEMENT_SCOPE, prefetch_tokens};
 use crate::effects::Runner;
-use crate::kusto::Kusto;
+use crate::kusto::{DataPlane, Kusto};
+use crate::management::Management;
 use crate::state::{AppState, Effect, Event, Mouse, MouseAction, Msg, update};
 use crate::vim::VimMode;
 
@@ -60,7 +61,7 @@ struct Args {
     subscription: Option<String>,
 }
 
-type AppRunner = Runner<Arm, Kusto>;
+type AppRunner<M, D> = Runner<M, D>;
 
 fn main() -> ExitCode {
     let args = Args::parse();
@@ -105,8 +106,8 @@ async fn run(args: Args) -> anyhow::Result<()> {
 
 /// Runs the terminal UI until the user quits, then restores the terminal
 /// and saves the session for the next run.
-async fn show(
-    runner: AppRunner,
+async fn show<M: Management + 'static, D: DataPlane + 'static>(
+    runner: AppRunner<M, D>,
     start: (AppState, Vec<Effect>),
     session: Option<SessionCache>,
 ) -> anyhow::Result<()> {
@@ -138,9 +139,9 @@ async fn show(
 
 /// Draws the state, then waits for a key, the mouse or finished work, until the user quits.
 /// Returns the state as the user left it.
-async fn event_loop(
+async fn event_loop<M: Management + 'static, D: DataPlane + 'static>(
     terminal: &mut DefaultTerminal,
-    runner: Rc<AppRunner>,
+    runner: Rc<AppRunner<M, D>>,
     (mut state, effects): (AppState, Vec<Effect>),
 ) -> anyhow::Result<AppState> {
     let (sender, mut finished) = mpsc::unbounded_channel();
@@ -191,7 +192,11 @@ fn pane_mouse(size: Size, mouse: MouseEvent, state: &AppState) -> Option<Mouse> 
 }
 
 /// Starts background work, which reports back through the sender when done.
-fn start(runner: &Rc<AppRunner>, sender: &mpsc::UnboundedSender<Msg>, effects: Vec<Effect>) {
+fn start<M: Management + 'static, D: DataPlane + 'static>(
+    runner: &Rc<AppRunner<M, D>>,
+    sender: &mpsc::UnboundedSender<Msg>,
+    effects: Vec<Effect>,
+) {
     for effect in effects {
         let runner = runner.clone();
         let sender = sender.clone();
