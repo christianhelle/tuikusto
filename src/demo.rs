@@ -683,7 +683,7 @@ fn summarize(table: &mut DataTable, rest: &str) {
 }
 
 fn order(table: &mut DataTable, rest: &str) {
-    let keys = sort_keys(table, after_by(rest), false);
+    let keys = sort_keys(table, after_by(rest), true);
     if keys.is_empty() {
         return;
     }
@@ -1438,6 +1438,18 @@ mod tests {
         assert_eq!(rows[0][4], json!(6));
         assert_eq!(rows[1][4], json!(5));
         assert_eq!(rows.last().unwrap()[4], json!(0));
+    }
+
+    #[test]
+    fn orders_rows_high_to_low_by_default() {
+        let response = answer(SAMPLES, "StormEvents | order by InjuriesDirect").unwrap();
+        assert_eq!(tables(&response)[0].rows[0][4], json!(6));
+    }
+
+    #[test]
+    fn orders_rows_low_to_high_when_asked() {
+        let response = answer(SAMPLES, "StormEvents | order by InjuriesDirect asc").unwrap();
+        assert_eq!(tables(&response)[0].rows[0][4], json!(0));
     }
 
     #[test]
