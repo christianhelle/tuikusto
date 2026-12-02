@@ -532,6 +532,7 @@ fn apply(table: &mut DataTable, operation: &str) {
         "count" => count(table),
         "project" => project(table, rest),
         "where" | "filter" => filter(table, rest),
+        "summarize" => summarize(table, rest),
         _ => {}
     }
 }
@@ -600,6 +601,144 @@ fn column_index(columns: &[Column], name: &str) -> Option<usize> {
 fn filter(table: &mut DataTable, expression: &str) {
     let columns = &table.columns;
     table.rows.retain(|row| matches(row, columns, expression));
+}
+
+struct Agg {
+    name: String,
+    function: String,
+    column: String,
+}
+
+fn summarize(table: &mut DataTable, rest: &str) {
+    let (aggregations, groups) = split_ci(rest, " by ").unwrap_or((rest, ""));
+    let aggregations: Vec<Agg> = split_commas(aggregations)
+        .iter()
+        .filter_map(|text| parse_agg(text))
+        .collect();
+    if aggregations.is_empty() {
+        return;
+    }
+    let group_indices: Vec<usize> = split_commas(groups)
+        .iter()
+        .filter_map(|name| column_index(&table.columns, name))
+        .collect();
+    let mut grouped: Vec<(Vec<Value>, Vec<usize>)> = Vec::new();
+    for (index, row) in table.rows.iter().enumerate() {
+        let key: Vec<Value> = group_indices
+            .iter()
+            .map(|index| row.get(*index).cloned().unwrap_or(Value::Null))
+            .collect();
+        match grouped.iter_mut().find(|(existing, _)| *existing == key) {
+            Some((_, rows)) => rows.push(index),
+            None => grouped.push((key, vec![index])),
+        }
+    }
+    if grouped.is_empty() && group_indices.is_empty() {
+        grouped.push((Vec::new(), Vec::new()));
+    }
+    let mut columns: Vec<Column> = aggregations
+        .iter()
+        .map(|agg| column(&agg.name, agg_kind(table, agg)))
+        .collect();
+    for index in &group_indices {
+        columns.push(table.columns[*index].clone());
+    }
+    let rows = grouped
+        .iter()
+        .map(|(key, indices)| {
+            let mut row: Vec<Value> = aggregations
+                .iter()
+                .map(|agg| aggregate(&table.rows, indices, agg, &table.columns))
+                .collect();
+            row.extend(key.clone());
+            row
+        })
+        .collect();
+    table.columns = columns;
+    table.rows = rows;
+}
+
+fn parse_agg(text: &str) -> Option<Agg> {
+    let text = text.trim();
+    let open = text.find('(')?;
+    let close = text.rfind(')')?;
+    if close < open {
+        return None;
+    }
+    let function = text[..open].trim().to_ascii_lowercase();
+    let column = text[open + 1..close].trim().to_string();
+    let name = match function.as_str() {
+        "count" => "count_".to_string(),
+        _ => format!("{function}_{}", clean_name(&column)),
+    };
+    Some(Agg {
+        name,
+        function,
+        column,
+    })
+}
+
+fn clean_name(name: &str) -> String {
+    name.trim()
+        .trim_matches(|c| matches!(c, '[' | ']' | '\'' | '"' | '`'))
+        .to_string()
+}
+
+fn agg_kind(table: &DataTable, agg: &Agg) -> &'static str {
+    match agg.function.as_str() {
+        "count" | "dcount" => "long",
+        "avg" => "real",
+        _ => agg_kind_from(&table.columns, agg),
+    }
+}
+
+fn aggregate(rows: &[Vec<Value>], indices: &[usize], agg: &Agg, columns: &[Column]) -> Value {
+    let column = column_index(columns, &agg.column);
+    let values = || {
+        indices.iter().filter_map(move |index| {
+            column.and_then(|column| rows.get(*index)?.get(column).cloned())
+        })
+    };
+    match agg.function.as_str() {
+        "count" => json!(indices.len()),
+        "dcount" => {
+            let mut seen: Vec<Value> = Vec::new();
+            for value in values() {
+                if !seen.contains(&value) {
+                    seen.push(value);
+                }
+            }
+            json!(seen.len())
+        }
+        "sum" => {
+            let sum: f64 = values().filter_map(|value| value.as_f64()).sum();
+            match agg_kind_from(columns, agg) {
+                "long" => json!(sum as i64),
+                _ => json!(sum),
+            }
+        }
+        "avg" => {
+            let values: Vec<f64> = values().filter_map(|value| value.as_f64()).collect();
+            match values.is_empty() {
+                true => Value::Null,
+                false => json!(values.iter().sum::<f64>() / values.len() as f64),
+            }
+        }
+        "min" => values().min_by(ordering).unwrap_or(Value::Null),
+        "max" => values().max_by(ordering).unwrap_or(Value::Null),
+        _ => Value::Null,
+    }
+}
+
+fn agg_kind_from(columns: &[Column], agg: &Agg) -> &'static str {
+    columns
+        .iter()
+        .find(|column| column.name.eq_ignore_ascii_case(&agg.column))
+        .map_or("string", |column| match column.kind.as_str() {
+            "long" => "long",
+            "real" => "real",
+            _ => "string",
+        })
 }
 
 fn matches(row: &[Value], columns: &[Column], expression: &str) -> bool {
@@ -1033,6 +1172,50 @@ mod tests {
         )
         .unwrap();
         assert_eq!(tables(&response)[0].rows.len(), 2);
+    }
+
+    fn row_with(table: &DataTable, column: &str, value: &str) -> Vec<Value> {
+        let index = table.columns.iter().position(|c| c.name == column).unwrap();
+        table
+            .rows
+            .iter()
+            .find(|row| row[index] == json!(value))
+            .unwrap()
+            .clone()
+    }
+
+    #[test]
+    fn summarizes_the_count_by_state() {
+        let response = answer(SAMPLES, "StormEvents | summarize count() by State").unwrap();
+        let table = &tables(&response)[0];
+        let names: Vec<_> = table
+            .columns
+            .iter()
+            .map(|column| column.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["count_", "State"]);
+        assert_eq!(table.rows.len(), 7);
+        assert_eq!(row_with(table, "State", "Texas")[0], json!(4));
+    }
+
+    #[test]
+    fn sums_revenue_by_region() {
+        let response = answer(SALES, "Sales | summarize sum(Revenue) by Region").unwrap();
+        let table = &tables(&response)[0];
+        assert_eq!(table.columns[0].name, "sum_Revenue");
+        assert_eq!(row_with(table, "Region", "North")[0], json!(3792.0));
+    }
+
+    #[test]
+    fn summarizes_without_a_group() {
+        let response = answer(SAMPLES, "StormEvents | summarize count()").unwrap();
+        assert_eq!(tables(&response)[0].rows, vec![vec![json!(16)]]);
+    }
+
+    #[test]
+    fn counts_distinct_states() {
+        let response = answer(SAMPLES, "StormEvents | summarize dcount(State)").unwrap();
+        assert_eq!(tables(&response)[0].rows, vec![vec![json!(7)]]);
     }
 
     #[test]
