@@ -5,6 +5,8 @@
 
 A terminal UI for Azure Data Explorer (Kusto), in the spirit of Kusto.Explorer and the Azure Data Explorer extension for VS Code. It browses clusters, databases, tables and columns, runs KQL and pages through the results, all from the keyboard. The command is `kusto`.
 
+![TUIKusto browsing the demo cluster, with a query and its results](images/main.jpg)
+
 ## Features
 
 - **Finds your clusters**: every Azure Data Explorer cluster in the subscriptions your `az login` can access shows in the connections tree, down to the columns of each table.
@@ -102,6 +104,8 @@ Without `--demo`, only clusters Resource Manager lists show in the tree, so clus
 ## Demo
 
 `kusto --demo` opens a built-in sample cluster instead of Azure, so you can try the app without `az login`. It lists `Samples` and `ContosoSales` with their tables, views and functions, and starts on a sample query. It answers a subset of KQL: `take`, `count`, `project`, `where`, `summarize`, `order by`, `top` and `distinct`, plus `.show databases`, `.show tables` and `.show database ... schema as json`. Operators the demo does not know are skipped, and nothing is sent anywhere. The demo does not read or write your saved session.
+
+![The stats tab of a demo query](images/stats.jpg)
 
 ## Development
 
