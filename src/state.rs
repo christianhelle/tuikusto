@@ -497,7 +497,10 @@ fn follow_tree(state: &mut AppState) {
 }
 
 fn ctrl(key: &KeyEvent, c: char) -> bool {
-    key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char(c)
+    // AltGr arrives as Ctrl and Alt together on Windows, and types a character
+    key.modifiers.contains(KeyModifiers::CONTROL)
+        && !key.modifiers.contains(KeyModifiers::ALT)
+        && key.code == KeyCode::Char(c)
 }
 
 /// Whether the key runs the query: F5, Ctrl-R, Shift-, Ctrl- or Alt-Enter.
@@ -1732,6 +1735,27 @@ mod tests {
         assert_eq!(state.focus, Focus::Tree);
         press(&mut state, KeyCode::Char('q'));
         assert!(state.quit);
+    }
+
+    #[test]
+    fn altgr_types_instead_of_running_a_shortcut() {
+        let (mut state, _) = AppState::new();
+        state.focus = Focus::Editor;
+        press(&mut state, KeyCode::Char('i'));
+        press_with(
+            &mut state,
+            KeyCode::Char('|'),
+            KeyModifiers::CONTROL | KeyModifiers::ALT,
+        );
+        press_with(
+            &mut state,
+            KeyCode::Char('q'),
+            KeyModifiers::CONTROL | KeyModifiers::ALT,
+        );
+        assert!(!state.quit);
+        let text = state.current().editor.text();
+        assert!(text.contains('|'));
+        assert!(text.contains('q'));
     }
 
     #[test]

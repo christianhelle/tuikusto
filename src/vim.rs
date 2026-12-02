@@ -161,8 +161,14 @@ pub fn to_normal(editor: &mut Editor) {
     editor.clamp_to_line();
 }
 
+/// Whether the key is a control shortcut rather than text. AltGr arrives as
+/// Ctrl and Alt together on Windows, and types the character it stands for.
+fn control(key: &KeyEvent) -> bool {
+    key.modifiers.contains(KeyModifiers::CONTROL) && !key.modifiers.contains(KeyModifiers::ALT)
+}
+
 fn insert_key(vim: &mut Vim, editor: &mut Editor, key: KeyEvent, page: usize) -> Outcome {
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let ctrl = control(&key);
     match key.code {
         KeyCode::Esc => {
             vim.mode = VimMode::Normal;
@@ -193,7 +199,7 @@ fn normal_key(
     page: usize,
     register: &mut Register,
 ) -> Outcome {
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let ctrl = control(&key);
     let pending = !vim.is_idle() && vim.mode == VimMode::Normal;
     if vim.replace {
         vim.reset();
@@ -660,6 +666,21 @@ mod tests {
         assert_eq!(typing.text(), "SELECT * FROM c");
         assert_eq!(typing.editor.vim.mode, VimMode::Normal);
         assert_eq!(typing.cursor(), (0, 8));
+    }
+
+    #[test]
+    fn altgr_types_the_character_it_stands_for() {
+        let mut typing = Typing::new("");
+
+        typing.keys("i");
+        typing.press(KeyEvent::new(
+            KeyCode::Char('|'),
+            KeyModifiers::CONTROL | KeyModifiers::ALT,
+        ));
+        assert_eq!(typing.text(), "|");
+
+        typing.press(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(typing.text(), "|");
     }
 
     #[test]
