@@ -1249,6 +1249,45 @@ mod tests {
         assert_eq!(clusters[0].uri, URI);
     }
 
+    fn runner() -> crate::effects::Runner<DemoManagement, DemoData> {
+        crate::effects::Runner::new(DemoManagement, DemoData, None)
+    }
+
+    #[tokio::test]
+    async fn lists_the_demo_databases_through_the_runner() {
+        let msg = runner()
+            .run(Effect::ListDatabases {
+                cluster: URI.into(),
+            })
+            .await;
+        assert_eq!(
+            msg,
+            crate::state::Msg::Databases {
+                cluster: URI.into(),
+                result: Ok(vec![SALES.into(), SAMPLES.into()]),
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn runs_a_sample_query_through_the_runner() {
+        let msg = runner()
+            .run(Effect::Run {
+                id: 1,
+                cluster: URI.into(),
+                database: SAMPLES.into(),
+                text: "StormEvents | take 3".into(),
+            })
+            .await;
+        match msg {
+            crate::state::Msg::Ran {
+                result: Ok(response),
+                ..
+            } => assert_eq!(response.tables[0].rows.len(), 3),
+            other => panic!("unexpected message: {other:?}"),
+        }
+    }
+
     #[test]
     fn lists_the_demo_databases() {
         let response = answer("NetDefaultDB", ".show databases").unwrap();
