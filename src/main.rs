@@ -11,6 +11,7 @@ mod kql;
 mod kusto;
 mod management;
 mod schema;
+mod session;
 mod state;
 #[cfg(test)]
 mod testing;
@@ -40,7 +41,7 @@ use ratatui::layout::{Position, Size};
 use tokio::sync::mpsc;
 
 use crate::arm::Arm;
-use crate::cache::ClusterCache;
+use crate::cache::{ClusterCache, SessionCache};
 use crate::credential::{CachedCredential, MANAGEMENT_SCOPE, prefetch_tokens};
 use crate::effects::Runner;
 use crate::kusto::Kusto;
@@ -84,7 +85,13 @@ async fn run(args: Args) -> anyhow::Result<()> {
         Arc::new(CachedCredential::new(DeveloperToolsCredential::new(None)?));
     prefetch_tokens(&credential, vec![MANAGEMENT_SCOPE.to_string()]);
     let cache = ClusterCache::for_user(args.subscription.as_deref());
-    let start = AppState::with_clusters(cache.as_ref().and_then(ClusterCache::load));
+    let session = SessionCache::for_user(args.subscription.as_deref());
+    let cached = cache.as_ref().and_then(ClusterCache::load);
+    // The tabs and open databases of the last run show at once, or else just the clusters
+    let start = match session.as_ref().and_then(SessionCache::load) {
+        Some(snapshot) => AppState::restore(snapshot, cached),
+        None => AppState::with_clusters(cached),
+    };
     let mut runner = Runner::new(
         Arm::new(credential.clone()),
         Kusto::new(credential),
@@ -93,11 +100,16 @@ async fn run(args: Args) -> anyhow::Result<()> {
     if let Some(cache) = cache {
         runner = runner.with_cluster_cache(cache);
     }
-    show(runner, start).await
+    show(runner, start, session).await
 }
 
-/// Runs the terminal UI until the user quits, then restores the terminal.
-async fn show(runner: AppRunner, start: (AppState, Vec<Effect>)) -> anyhow::Result<()> {
+/// Runs the terminal UI until the user quits, then restores the terminal
+/// and saves the session for the next run.
+async fn show(
+    runner: AppRunner,
+    start: (AppState, Vec<Effect>),
+    session: Option<SessionCache>,
+) -> anyhow::Result<()> {
     let mut terminal = ratatui::init();
     // Terminals that support it tell Shift-Enter apart from Enter, to run the query
     let enhanced = supports_keyboard_enhancement().unwrap_or(false)
@@ -117,6 +129,10 @@ async fn show(runner: AppRunner, start: (AppState, Vec<Effect>)) -> anyhow::Resu
         let _ = execute!(stdout(), PopKeyboardEnhancementFlags);
     }
     ratatui::restore();
+    if let (Ok(state), Some(session)) = (&result, &session) {
+        // A session that cannot be saved only costs the next run its head start
+        let _ = session.save(&state.snapshot());
+    }
     result.map(drop).and(released.map_err(Into::into))
 }
 

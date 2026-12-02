@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::management::Cluster;
+use crate::session::{Snapshot, VERSION};
 
 /// The folder tuikusto keeps its caches in, such as `%LOCALAPPDATA%\tuikusto` on Windows.
 pub fn user_dir() -> Option<PathBuf> {
@@ -26,6 +27,29 @@ impl ClusterCache {
     /// The cache in the user's cache folder.
     pub fn for_user(subscription: Option<&str>) -> Option<Self> {
         Some(Self::in_dir_named(user_dir()?, "clusters", subscription))
+    }
+}
+
+/// The screen as the last run left it, saved in a file.
+pub struct SessionCache(JsonCache<Snapshot>);
+
+impl SessionCache {
+    /// The session in the user's cache folder, next to the cluster list.
+    pub fn for_user(subscription: Option<&str>) -> Option<Self> {
+        Some(Self::in_dir(user_dir()?, subscription))
+    }
+
+    pub fn in_dir(dir: impl Into<PathBuf>, subscription: Option<&str>) -> Self {
+        SessionCache(JsonCache::in_dir_named(dir, "session", subscription))
+    }
+
+    /// The session saved last time, unless another version of tuikusto saved it.
+    pub fn load(&self) -> Option<Snapshot> {
+        self.0.load().filter(|snapshot| snapshot.version == VERSION)
+    }
+
+    pub fn save(&self, snapshot: &Snapshot) -> anyhow::Result<()> {
+        self.0.save(snapshot)
     }
 }
 
@@ -119,5 +143,36 @@ mod tests {
         let cache = cache(&dir.path().join("tuikusto"), None);
         cache.save(&vec![cluster("help")]).unwrap();
         assert_eq!(cache.load(), Some(vec![cluster("help")]));
+    }
+
+    fn snapshot() -> Snapshot {
+        Snapshot {
+            version: VERSION,
+            tabs: Vec::new(),
+            tab: 0,
+            tree_hidden: true,
+            open: vec![("https://help.kusto.windows.net".into(), "Samples".into())],
+        }
+    }
+
+    #[test]
+    fn loads_the_session_it_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = SessionCache::in_dir(dir.path(), None);
+        session.save(&snapshot()).unwrap();
+        assert_eq!(session.load(), Some(snapshot()));
+    }
+
+    #[test]
+    fn ignores_a_session_saved_by_another_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = SessionCache::in_dir(dir.path(), None);
+        session
+            .save(&Snapshot {
+                version: VERSION + 1,
+                ..snapshot()
+            })
+            .unwrap();
+        assert_eq!(session.load(), None);
     }
 }

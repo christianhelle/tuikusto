@@ -53,7 +53,6 @@ impl Editor {
     }
 
     /// Replaces the text, putting the cursor at its end, in normal mode with nothing to undo.
-    #[allow(dead_code)] // Used once the session is restored
     pub fn set_text(&mut self, text: &str) {
         self.lines = text.split('\n').map(String::from).collect();
         self.row = self.lines.len() - 1;
