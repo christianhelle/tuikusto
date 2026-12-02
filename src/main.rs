@@ -31,6 +31,8 @@ mod testing;
 #[allow(dead_code)]
 mod tree;
 #[allow(dead_code)]
+mod ui;
+#[allow(dead_code)]
 mod vim;
 
 use clap::Parser;
