@@ -220,3 +220,20 @@ fn start<M: Management + 'static, D: DataPlane + 'static>(
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn demo_can_be_chosen() {
+        let args = Args::try_parse_from(["kusto", "--demo"]).unwrap();
+        assert!(args.demo);
+        assert!(args.subscription.is_none());
+    }
+
+    #[test]
+    fn demo_and_subscription_conflict() {
+        assert!(Args::try_parse_from(["kusto", "--demo", "--subscription", "sub-1"]).is_err());
+    }
+}
