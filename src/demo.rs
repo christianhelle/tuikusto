@@ -517,8 +517,123 @@ fn query(database: &str, text: &str) -> anyhow::Result<QueryResponse> {
     let source = pipeline
         .first()
         .context("demo: write a query such as StormEvents | take 10")?;
-    let (table, scanned) = source_table(database, source)?;
+    let (mut table, scanned) = source_table(database, source)?;
+    for operation in pipeline.iter().skip(1) {
+        apply(&mut table, operation);
+    }
     Ok(response(vec![table], scanned))
+}
+
+fn apply(table: &mut DataTable, operation: &str) {
+    let (verb, rest) = split_verb(operation);
+    match verb.as_str() {
+        "take" | "limit" => take(table, rest),
+        "count" => count(table),
+        "project" => project(table, rest),
+        _ => {}
+    }
+}
+
+fn split_verb(operation: &str) -> (String, &str) {
+    let operation = operation.trim();
+    match operation.split_once(char::is_whitespace) {
+        Some((verb, rest)) => (verb.to_ascii_lowercase(), rest.trim()),
+        None => (operation.to_ascii_lowercase(), ""),
+    }
+}
+
+fn take(table: &mut DataTable, rest: &str) {
+    if let Some(limit) = rest
+        .split_whitespace()
+        .next()
+        .and_then(|value| value.parse::<usize>().ok())
+    {
+        table.rows.truncate(limit);
+    }
+}
+
+fn count(table: &mut DataTable) {
+    let count = table.rows.len();
+    table.columns = vec![column("Count", "long")];
+    table.rows = vec![vec![json!(count)]];
+}
+
+fn project(table: &mut DataTable, rest: &str) {
+    let names = split_commas(rest);
+    if names.is_empty() || names.iter().any(|name| name == "*") {
+        return;
+    }
+    let indices: Vec<usize> = names
+        .iter()
+        .filter_map(|name| column_index(&table.columns, name))
+        .collect();
+    if indices.is_empty() {
+        return;
+    }
+    table.columns = indices
+        .iter()
+        .map(|index| table.columns[*index].clone())
+        .collect();
+    table.rows = table
+        .rows
+        .iter()
+        .map(|row| {
+            indices
+                .iter()
+                .map(|index| row.get(*index).cloned().unwrap_or(Value::Null))
+                .collect()
+        })
+        .collect();
+}
+
+fn column_index(columns: &[Column], name: &str) -> Option<usize> {
+    let name = name
+        .trim()
+        .trim_matches(|c| matches!(c, '[' | ']' | '\'' | '"' | '`'));
+    columns
+        .iter()
+        .position(|column| column.name.eq_ignore_ascii_case(name))
+}
+
+/// Splits on commas that are not inside quotes or brackets.
+fn split_commas(text: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0;
+    let mut quote = None;
+    for c in text.chars() {
+        match quote {
+            Some(q) => {
+                current.push(c);
+                if c == q {
+                    quote = None;
+                }
+            }
+            None => match c {
+                '"' | '\'' => {
+                    quote = Some(c);
+                    current.push(c);
+                }
+                '(' | '[' => {
+                    depth += 1;
+                    current.push(c);
+                }
+                ')' | ']' => {
+                    depth -= 1;
+                    current.push(c);
+                }
+                ',' if depth == 0 => {
+                    parts.push(current.trim().to_string());
+                    current.clear();
+                }
+                _ => current.push(c),
+            },
+        }
+    }
+    if !current.trim().is_empty() {
+        parts.push(current.trim().to_string());
+    }
+    parts
 }
 
 fn source_table(database: &str, source: &str) -> anyhow::Result<(DataTable, usize)> {
@@ -705,6 +820,36 @@ mod tests {
         let response = answer(SAMPLES, "StormEvents").unwrap();
         assert_eq!(tables(&response)[0].rows.len(), 16);
         assert_eq!(tables(&response)[0].columns[2].name, "State");
+    }
+
+    #[test]
+    fn takes_only_the_rows_asked_for() {
+        let response = answer(SAMPLES, "StormEvents | take 5").unwrap();
+        assert_eq!(tables(&response)[0].rows.len(), 5);
+    }
+
+    #[test]
+    fn counts_the_rows() {
+        let response = answer(SAMPLES, "StormEvents | count").unwrap();
+        let table = &tables(&response)[0];
+        assert_eq!(table.columns[0].name, "Count");
+        assert_eq!(table.rows, vec![vec![json!(16)]]);
+    }
+
+    #[test]
+    fn projects_the_columns_asked_for() {
+        let response = answer(SAMPLES, "StormEvents | project State, EventType").unwrap();
+        let table = &tables(&response)[0];
+        let names: Vec<_> = table
+            .columns
+            .iter()
+            .map(|column| column.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["State", "EventType"]);
+        assert_eq!(
+            table.rows[0],
+            vec![json!("Texas"), json!("Thunderstorm Wind")]
+        );
     }
 
     #[test]
