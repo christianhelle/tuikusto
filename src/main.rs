@@ -20,6 +20,8 @@ mod kusto;
 mod management;
 #[allow(dead_code)]
 mod schema;
+#[allow(dead_code)]
+mod state;
 #[cfg(test)]
 mod testing;
 #[allow(dead_code)]
