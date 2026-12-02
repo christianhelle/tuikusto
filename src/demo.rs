@@ -533,6 +533,9 @@ fn apply(table: &mut DataTable, operation: &str) {
         "project" => project(table, rest),
         "where" | "filter" => filter(table, rest),
         "summarize" => summarize(table, rest),
+        "order" | "sort" => order(table, rest),
+        "top" => top(table, rest),
+        "distinct" => distinct(table, rest),
         _ => {}
     }
 }
@@ -656,6 +659,90 @@ fn summarize(table: &mut DataTable, rest: &str) {
         .collect();
     table.columns = columns;
     table.rows = rows;
+}
+
+fn order(table: &mut DataTable, rest: &str) {
+    let keys = sort_keys(table, after_by(rest), false);
+    if keys.is_empty() {
+        return;
+    }
+    table
+        .rows
+        .sort_by(|left, right| compare_rows(left, right, &keys));
+}
+
+fn top(table: &mut DataTable, rest: &str) {
+    let mut parts = rest.trim().splitn(2, char::is_whitespace);
+    let limit = parts
+        .next()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    let keys = sort_keys(table, after_by(parts.next().unwrap_or("")), true);
+    if keys.is_empty() {
+        return;
+    }
+    table
+        .rows
+        .sort_by(|left, right| compare_rows(left, right, &keys));
+    table.rows.truncate(limit);
+}
+
+fn distinct(table: &mut DataTable, rest: &str) {
+    let names = split_commas(rest);
+    let all = names.is_empty() || names.iter().any(|name| name == "*");
+    if !all {
+        project(table, rest);
+    }
+    let mut seen: Vec<Vec<Value>> = Vec::new();
+    table.rows.retain(|row| match seen.contains(row) {
+        true => false,
+        false => {
+            seen.push(row.clone());
+            true
+        }
+    });
+}
+
+/// The columns after `by`, as `order by` and `top` write it.
+fn after_by(rest: &str) -> &str {
+    let rest = rest.trim();
+    match rest.get(..2) {
+        Some(prefix) if prefix.eq_ignore_ascii_case("by") => rest[2..].trim(),
+        _ => rest,
+    }
+}
+
+fn sort_keys(table: &DataTable, rest: &str, default_descending: bool) -> Vec<(usize, bool)> {
+    split_commas(rest)
+        .iter()
+        .filter_map(|key| {
+            let mut parts = key.split_whitespace();
+            let name = parts.next()?;
+            let descending = match parts.next() {
+                Some(direction) if direction.eq_ignore_ascii_case("asc") => false,
+                Some(direction) if direction.eq_ignore_ascii_case("desc") => true,
+                _ => default_descending,
+            };
+            Some((column_index(&table.columns, name)?, descending))
+        })
+        .collect()
+}
+
+fn compare_rows(left: &[Value], right: &[Value], keys: &[(usize, bool)]) -> Ordering {
+    for (index, descending) in keys {
+        let ordering = ordering(
+            left.get(*index).unwrap_or(&Value::Null),
+            right.get(*index).unwrap_or(&Value::Null),
+        );
+        let ordering = match descending {
+            true => ordering.reverse(),
+            false => ordering,
+        };
+        if ordering != Ordering::Equal {
+            return ordering;
+        }
+    }
+    Ordering::Equal
 }
 
 fn parse_agg(text: &str) -> Option<Agg> {
@@ -1216,6 +1303,45 @@ mod tests {
     fn counts_distinct_states() {
         let response = answer(SAMPLES, "StormEvents | summarize dcount(State)").unwrap();
         assert_eq!(tables(&response)[0].rows, vec![vec![json!(7)]]);
+    }
+
+    #[test]
+    fn orders_rows_by_a_column() {
+        let response = answer(SAMPLES, "StormEvents | order by InjuriesDirect desc").unwrap();
+        let rows = &tables(&response)[0].rows;
+        assert_eq!(rows[0][4], json!(6));
+        assert_eq!(rows[1][4], json!(5));
+        assert_eq!(rows.last().unwrap()[4], json!(0));
+    }
+
+    #[test]
+    fn tops_rows_by_a_column() {
+        let response = answer(SAMPLES, "StormEvents | top 3 by DamageProperty").unwrap();
+        let rows = &tables(&response)[0].rows;
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0][6], json!(480000));
+        assert_eq!(rows[1][6], json!(410000));
+        assert_eq!(rows[2][6], json!(320000));
+    }
+
+    #[test]
+    fn keeps_one_row_for_each_distinct_value() {
+        let response = answer(SAMPLES, "StormEvents | distinct State").unwrap();
+        let table = &tables(&response)[0];
+        assert_eq!(table.columns.len(), 1);
+        assert_eq!(table.columns[0].name, "State");
+        assert_eq!(table.rows.len(), 7);
+    }
+
+    #[test]
+    fn sorts_after_summarizing() {
+        let response = answer(
+            SAMPLES,
+            "StormEvents | summarize count() by State | order by count_ desc",
+        )
+        .unwrap();
+        let table = &tables(&response)[0];
+        assert_eq!(table.rows[0], vec![json!(4), json!("Texas")]);
     }
 
     #[test]
