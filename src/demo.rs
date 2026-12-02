@@ -1320,6 +1320,20 @@ mod tests {
     }
 
     #[test]
+    fn loads_the_sales_schema() {
+        let response = answer(SALES, &crate::schema::show_schema(SALES)).unwrap();
+        let schema = parse_schema(tables(&response)).unwrap();
+        let names: Vec<_> = schema
+            .tables
+            .iter()
+            .map(|table| table.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["Products", "Sales"]);
+        assert_eq!(schema.functions[0].name, "RevenueByRegion");
+        assert_eq!(schema.functions[0].parameters, "()");
+    }
+
+    #[test]
     fn returns_the_rows_of_a_sample_table() {
         let response = answer(SAMPLES, "StormEvents").unwrap();
         assert_eq!(tables(&response)[0].rows.len(), 16);
