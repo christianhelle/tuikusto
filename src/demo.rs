@@ -1,5 +1,6 @@
 //! Built-in sample clusters and data, for `kusto --demo`.
 
+use std::cmp::Ordering;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
@@ -530,6 +531,7 @@ fn apply(table: &mut DataTable, operation: &str) {
         "take" | "limit" => take(table, rest),
         "count" => count(table),
         "project" => project(table, rest),
+        "where" | "filter" => filter(table, rest),
         _ => {}
     }
 }
@@ -593,6 +595,149 @@ fn column_index(columns: &[Column], name: &str) -> Option<usize> {
     columns
         .iter()
         .position(|column| column.name.eq_ignore_ascii_case(name))
+}
+
+fn filter(table: &mut DataTable, expression: &str) {
+    let columns = &table.columns;
+    table.rows.retain(|row| matches(row, columns, expression));
+}
+
+fn matches(row: &[Value], columns: &[Column], expression: &str) -> bool {
+    let mut rest = expression.trim();
+    if rest.is_empty() {
+        return true;
+    }
+    loop {
+        match split_ci(rest, " and ") {
+            Some((condition, tail)) => {
+                if !matches_one(row, columns, condition) {
+                    return false;
+                }
+                rest = tail;
+            }
+            None => return matches_one(row, columns, rest),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Op {
+    Eq,
+    Ne,
+    Gt,
+    Ge,
+    Lt,
+    Le,
+    Contains,
+    StartsWith,
+    EndsWith,
+    In,
+}
+
+fn matches_one(row: &[Value], columns: &[Column], condition: &str) -> bool {
+    let condition = condition.trim();
+    for (separator, op) in [
+        ("==", Op::Eq),
+        ("!=", Op::Ne),
+        (">=", Op::Ge),
+        ("<=", Op::Le),
+        (" contains ", Op::Contains),
+        (" startswith ", Op::StartsWith),
+        (" endswith ", Op::EndsWith),
+        (" has ", Op::Contains),
+        (" in ", Op::In),
+        ("=", Op::Eq),
+        (">", Op::Gt),
+        ("<", Op::Lt),
+    ] {
+        if let Some((name, value)) = split_ci(condition, separator) {
+            return compare(row, columns, name.trim(), op, value.trim());
+        }
+    }
+    false
+}
+
+fn compare(row: &[Value], columns: &[Column], name: &str, op: Op, text: &str) -> bool {
+    let Some(index) = column_index(columns, name) else {
+        return false;
+    };
+    let Some(cell) = row.get(index) else {
+        return false;
+    };
+    if op == Op::In {
+        let text = text.trim().trim_start_matches('(').trim_end_matches(')');
+        return split_commas(text)
+            .iter()
+            .any(|value| equal(cell, &literal(value)));
+    }
+    let value = literal(text);
+    match op {
+        Op::Eq => equal(cell, &value),
+        Op::Ne => !equal(cell, &value),
+        Op::Gt => ordering(cell, &value) == Ordering::Greater,
+        Op::Ge => ordering(cell, &value) != Ordering::Less,
+        Op::Lt => ordering(cell, &value) == Ordering::Less,
+        Op::Le => ordering(cell, &value) != Ordering::Greater,
+        Op::Contains => string_op(cell, &value, |cell, value| cell.contains(value)),
+        Op::StartsWith => string_op(cell, &value, |cell, value| cell.starts_with(value)),
+        Op::EndsWith => string_op(cell, &value, |cell, value| cell.ends_with(value)),
+        Op::In => false,
+    }
+}
+
+fn string_op(cell: &Value, value: &Value, compare: impl Fn(&str, &str) -> bool) -> bool {
+    match (cell.as_str(), value.as_str()) {
+        (Some(cell), Some(value)) => compare(&cell.to_lowercase(), &value.to_lowercase()),
+        _ => false,
+    }
+}
+
+fn equal(a: &Value, b: &Value) -> bool {
+    if let (Some(a), Some(b)) = (a.as_f64(), b.as_f64()) {
+        return a == b;
+    }
+    a == b
+}
+
+fn ordering(a: &Value, b: &Value) -> Ordering {
+    if let (Some(a), Some(b)) = (a.as_f64(), b.as_f64()) {
+        return a.partial_cmp(&b).unwrap_or(Ordering::Equal);
+    }
+    match (a.as_str(), b.as_str()) {
+        (Some(a), Some(b)) => a.cmp(b),
+        _ => a.to_string().cmp(&b.to_string()),
+    }
+}
+
+fn literal(text: &str) -> Value {
+    let text = text.trim();
+    let text = text
+        .strip_prefix("datetime(")
+        .and_then(|text| text.strip_suffix(')'))
+        .unwrap_or(text);
+    if text.starts_with('"') || text.starts_with('\'') {
+        let unquoted = text.trim_matches(|c| c == '"' || c == '\'');
+        return json!(unquoted);
+    }
+    if let Ok(value) = text.parse::<i64>() {
+        return json!(value);
+    }
+    if let Ok(value) = text.parse::<f64>() {
+        return json!(value);
+    }
+    match text.to_ascii_lowercase().as_str() {
+        "true" => json!(true),
+        "false" => json!(false),
+        "null" => Value::Null,
+        _ => json!(text),
+    }
+}
+
+/// Splits at `separator`, ignoring case, and keeps the two sides as written.
+fn split_ci<'a>(text: &'a str, separator: &str) -> Option<(&'a str, &'a str)> {
+    let lowered = text.to_ascii_lowercase();
+    let index = lowered.find(separator)?;
+    Some((&text[..index], &text[index + separator.len()..]))
 }
 
 /// Splits on commas that are not inside quotes or brackets.
@@ -850,6 +995,44 @@ mod tests {
             table.rows[0],
             vec![json!("Texas"), json!("Thunderstorm Wind")]
         );
+    }
+
+    #[test]
+    fn filters_rows_by_a_string() {
+        let response = answer(SAMPLES, "StormEvents | where State == \"Texas\"").unwrap();
+        assert_eq!(tables(&response)[0].rows.len(), 4);
+    }
+
+    #[test]
+    fn filters_rows_by_a_number() {
+        let response = answer(SAMPLES, "StormEvents | where InjuriesDirect > 2").unwrap();
+        assert_eq!(tables(&response)[0].rows.len(), 5);
+    }
+
+    #[test]
+    fn filters_rows_with_contains() {
+        let response = answer(SAMPLES, "StormEvents | where EventType contains \"flood\"").unwrap();
+        assert_eq!(tables(&response)[0].rows.len(), 3);
+    }
+
+    #[test]
+    fn filters_rows_with_in() {
+        let response = answer(
+            SAMPLES,
+            "StormEvents | where State in (\"Texas\", \"Florida\")",
+        )
+        .unwrap();
+        assert_eq!(tables(&response)[0].rows.len(), 7);
+    }
+
+    #[test]
+    fn filters_rows_with_and() {
+        let response = answer(
+            SAMPLES,
+            "StormEvents | where State == \"Texas\" and InjuriesDirect > 0",
+        )
+        .unwrap();
+        assert_eq!(tables(&response)[0].rows.len(), 2);
     }
 
     #[test]
