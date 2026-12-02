@@ -3,6 +3,7 @@ mod cache;
 mod clipboard;
 mod complete;
 mod credential;
+mod demo;
 mod editor;
 mod effects;
 mod export;
@@ -59,6 +60,10 @@ struct Args {
     /// Only list clusters in this subscription id instead of every subscription you can access
     #[arg(long)]
     subscription: Option<String>,
+
+    /// Browse built-in sample clusters and queries instead of signing in
+    #[arg(long, conflicts_with = "subscription")]
+    demo: bool,
 }
 
 type AppRunner<M, D> = Runner<M, D>;
@@ -82,6 +87,9 @@ fn main() -> ExitCode {
 }
 
 async fn run(args: Args) -> anyhow::Result<()> {
+    if args.demo {
+        return run_demo().await;
+    }
     let credential: Arc<dyn TokenCredential> =
         Arc::new(CachedCredential::new(DeveloperToolsCredential::new(None)?));
     prefetch_tokens(&credential, vec![MANAGEMENT_SCOPE.to_string()]);
@@ -102,6 +110,12 @@ async fn run(args: Args) -> anyhow::Result<()> {
         runner = runner.with_cluster_cache(cache);
     }
     show(runner, start, session).await
+}
+
+/// Browses the built-in sample cluster without Azure or a saved session.
+async fn run_demo() -> anyhow::Result<()> {
+    let runner = Runner::new(demo::DemoManagement, demo::DemoData, None);
+    show(runner, AppState::with_clusters(None), None).await
 }
 
 /// Runs the terminal UI until the user quits, then restores the terminal
