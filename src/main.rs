@@ -1,3 +1,7 @@
+#[allow(dead_code)]
+mod clipboard;
+#[allow(dead_code)]
+mod credential;
 #[allow(dead_code)] // Used once the query editor is drawn
 mod editor;
 #[allow(dead_code)]
