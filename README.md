@@ -15,6 +15,7 @@ A terminal UI for Azure Data Explorer (Kusto), in the spirit of Kusto.Explorer a
 - **Query tabs**: several queries open at once, each in its own database.
 - **Export**: copy a cell, or a whole table to paste in a spreadsheet, and save results as CSV or JSON.
 - **Picks up where you left off**: the tabs, their queries and the open databases of the last run show again.
+- **Try it without Azure**: `kusto --demo` browses a built-in sample cluster and runs sample KQL queries, with no `az login`.
 - **Keyboard first, mouse friendly**: Tab between panes, zoom one to full screen, click and scroll.
 
 ## Requirements
@@ -66,7 +67,7 @@ Download a build from [Releases](https://github.com/christianhelle/tuikusto/rele
 ## Usage
 
 ```sh
-kusto [--subscription <ID>]
+kusto [--subscription <ID>] [--demo]
 ```
 
 - **Connections** (left): a tree of clusters, databases, and their tables, materialized views, external tables and functions, down to each column and its type. Open a node with Enter or →, close it with ←. Moving to a database, or anything in it, makes the current query tab run its queries there. `i` puts the name of the selected table, column or function into the query, in brackets when it needs them. `r` lists the selected cluster's databases or the selected database's schema again.
@@ -96,7 +97,11 @@ The line numbers read relative to the cursor, as Vim's hybrid numbers do. Yanked
 
 Clusters are found through Azure Resource Manager, using your `az login` identity. Clusters come from every subscription you can access; add `--subscription <ID>` to list just one. Queries run with an Entra ID token for each cluster, from the same identity.
 
-Only clusters Resource Manager lists show in the tree, so clusters in other tenants, the public `help.kusto.windows.net` samples cluster and Microsoft Fabric Eventhouses do not appear.
+Without `--demo`, only clusters Resource Manager lists show in the tree, so clusters in other tenants, the public `help.kusto.windows.net` samples cluster and Microsoft Fabric Eventhouses do not appear.
+
+## Demo
+
+`kusto --demo` opens a built-in sample cluster instead of Azure, so you can try the app without `az login`. It lists `Samples` and `ContosoSales` with their tables, views and functions, and starts on a sample query. It answers a subset of KQL: `take`, `count`, `project`, `where`, `summarize`, `order by`, `top` and `distinct`, plus `.show databases`, `.show tables` and `.show database ... schema as json`. Operators the demo does not know are skipped, and nothing is sent anywhere. The demo does not read or write your saved session.
 
 ## Development
 
