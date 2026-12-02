@@ -2,12 +2,21 @@ name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, such as 0.1.0 (defaults to 0.1.<run number>)"
+        required: false
+        default: ""
+      publish:
+        description: "Publish the crate to crates.io"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
 
 env:
-  VERSION: 0.1.${{ github.run_number }}
+  VERSION: ${{ inputs.version || format('0.1.{0}', github.run_number) }}
 
 jobs:
   build:
@@ -137,6 +146,7 @@ jobs:
     name: Publish to crates.io
     runs-on: ubuntu-latest
     needs: release
+    if: inputs.publish
     env:
       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
     steps:
