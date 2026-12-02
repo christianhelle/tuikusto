@@ -1299,6 +1299,13 @@ mod tests {
     }
 
     #[test]
+    fn starts_on_a_query_the_demo_can_run() {
+        let (state, _) = start();
+        let response = answer(SAMPLES, &state.current().editor.text()).unwrap();
+        assert_eq!(tables(&response)[0].rows.len(), 4);
+    }
+
+    #[test]
     fn loads_the_samples_schema() {
         let response = answer(SAMPLES, &crate::schema::show_schema(SAMPLES)).unwrap();
         let schema = parse_schema(tables(&response)).unwrap();
