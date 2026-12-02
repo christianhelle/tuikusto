@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-02
+
+First release of TUIKusto, a terminal UI for Azure Data Explorer.
+
 ### Added
 
 - Connections tree listing every Azure Data Explorer cluster across all subscriptions, with databases, tables, materialized views, external tables, functions and the columns of each.
@@ -18,3 +22,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Start where the last run left off: the query tabs and the open databases show again, and the cached cluster list shows at once.
 - Mouse support: click to pick a pane or row, and scroll with the wheel.
 - Release builds for Linux, macOS and Windows on x64 and ARM64, and install scripts for each.
+
+[0.1.0]: https://github.com/christianhelle/tuikusto/releases/tag/0.1.0
