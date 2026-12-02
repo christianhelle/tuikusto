@@ -237,6 +237,7 @@ pub struct AppState {
 
 impl AppState {
     /// The app as it starts: listing clusters with one empty query tab.
+    #[cfg(test)]
     pub fn new() -> (Self, Vec<Effect>) {
         Self::with_clusters(None)
     }
@@ -647,9 +648,7 @@ fn editor_key(state: &mut AppState, key: KeyEvent) -> Vec<Effect> {
         return Vec::new();
     }
     if ctrl(&key, 's') {
-        let tab = state.current_mut();
-        tab.editor.vim.mode = VimMode::Normal;
-        tab.editor.clamp_to_line();
+        vim::to_normal(&mut state.current_mut().editor);
         return save_query(state);
     }
     if insert && (ctrl(&key, ' ') || ctrl(&key, 'n')) {

@@ -1,41 +1,51 @@
-#[allow(dead_code)]
 mod arm;
-#[allow(dead_code)]
 mod cache;
-#[allow(dead_code)]
 mod clipboard;
-#[allow(dead_code)]
 mod complete;
-#[allow(dead_code)]
 mod credential;
-#[allow(dead_code)] // Used once the query editor is drawn
 mod editor;
-#[allow(dead_code)]
 mod effects;
-#[allow(dead_code)]
 mod export;
-#[allow(dead_code)]
 mod grid;
-#[allow(dead_code)]
 mod kql;
-#[allow(dead_code)]
 mod kusto;
-#[allow(dead_code)]
 mod management;
-#[allow(dead_code)]
 mod schema;
-#[allow(dead_code)]
 mod state;
 #[cfg(test)]
 mod testing;
-#[allow(dead_code)]
 mod tree;
-#[allow(dead_code)]
 mod ui;
-#[allow(dead_code)]
 mod vim;
 
+use std::io::stdout;
+use std::process::ExitCode;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use azure_core::credentials::TokenCredential;
+use azure_identity::DeveloperToolsCredential;
 use clap::Parser;
+use crossterm::cursor::SetCursorStyle;
+use crossterm::event::{
+    DisableMouseCapture, EnableMouseCapture, Event as TermEvent, EventStream, KeyEventKind,
+    KeyboardEnhancementFlags, MouseButton, MouseEvent, MouseEventKind, PopKeyboardEnhancementFlags,
+    PushKeyboardEnhancementFlags,
+};
+use crossterm::execute;
+use crossterm::terminal::supports_keyboard_enhancement;
+use futures::StreamExt;
+use ratatui::DefaultTerminal;
+use ratatui::layout::{Position, Size};
+use tokio::sync::mpsc;
+
+use crate::arm::Arm;
+use crate::cache::ClusterCache;
+use crate::credential::{CachedCredential, MANAGEMENT_SCOPE, prefetch_tokens};
+use crate::effects::Runner;
+use crate::kusto::Kusto;
+use crate::state::{AppState, Effect, Event, Mouse, MouseAction, Msg, update};
+use crate::vim::VimMode;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -43,8 +53,135 @@ use clap::Parser;
     version,
     about = "Terminal user interface for Azure Data Explorer (Kusto)"
 )]
-struct Args {}
+struct Args {
+    /// Only list clusters in this subscription id instead of every subscription you can access
+    #[arg(long)]
+    subscription: Option<String>,
+}
 
-fn main() {
-    let _args = Args::parse();
+type AppRunner = Runner<Arm, Kusto>;
+
+fn main() -> ExitCode {
+    let args = Args::parse();
+    let result = tokio::runtime::Runtime::new()
+        .map_err(anyhow::Error::from)
+        .and_then(|runtime| {
+            // The runner is shared with Rc, so background work stays on this thread
+            let local = tokio::task::LocalSet::new();
+            local.block_on(&runtime, run(args))
+        });
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(args: Args) -> anyhow::Result<()> {
+    let credential: Arc<dyn TokenCredential> =
+        Arc::new(CachedCredential::new(DeveloperToolsCredential::new(None)?));
+    prefetch_tokens(&credential, vec![MANAGEMENT_SCOPE.to_string()]);
+    let cache = ClusterCache::for_user(args.subscription.as_deref());
+    let start = AppState::with_clusters(cache.as_ref().and_then(ClusterCache::load));
+    let mut runner = Runner::new(
+        Arm::new(credential.clone()),
+        Kusto::new(credential),
+        args.subscription,
+    );
+    if let Some(cache) = cache {
+        runner = runner.with_cluster_cache(cache);
+    }
+    show(runner, start).await
+}
+
+/// Runs the terminal UI until the user quits, then restores the terminal.
+async fn show(runner: AppRunner, start: (AppState, Vec<Effect>)) -> anyhow::Result<()> {
+    let mut terminal = ratatui::init();
+    // Terminals that support it tell Shift-Enter apart from Enter, to run the query
+    let enhanced = supports_keyboard_enhancement().unwrap_or(false)
+        && execute!(
+            stdout(),
+            PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+        )
+        .is_ok();
+    let result = match execute!(stdout(), EnableMouseCapture) {
+        Ok(()) => event_loop(&mut terminal, Rc::new(runner), start).await,
+        Err(error) => Err(error.into()),
+    };
+    // Restore the terminal even when the mouse could not be released
+    let released = execute!(stdout(), DisableMouseCapture);
+    let _ = execute!(stdout(), SetCursorStyle::DefaultUserShape);
+    if enhanced {
+        let _ = execute!(stdout(), PopKeyboardEnhancementFlags);
+    }
+    ratatui::restore();
+    result.map(drop).and(released.map_err(Into::into))
+}
+
+/// Draws the state, then waits for a key, the mouse or finished work, until the user quits.
+/// Returns the state as the user left it.
+async fn event_loop(
+    terminal: &mut DefaultTerminal,
+    runner: Rc<AppRunner>,
+    (mut state, effects): (AppState, Vec<Effect>),
+) -> anyhow::Result<AppState> {
+    let (sender, mut finished) = mpsc::unbounded_channel();
+    let mut keys = EventStream::new();
+    let mut cursor_style = None;
+    start(&runner, &sender, effects);
+    while !state.quit {
+        state.view = ui::measure(terminal.size()?, &state);
+        terminal.draw(|frame| ui::draw(frame, &state))?;
+        let style = match state.editing_mode() {
+            Some(VimMode::Insert) => SetCursorStyle::SteadyBar,
+            Some(_) => SetCursorStyle::SteadyBlock,
+            None => SetCursorStyle::DefaultUserShape,
+        };
+        if cursor_style != Some(style) {
+            // A terminal that cannot change the cursor keeps its own
+            let _ = execute!(stdout(), style);
+            cursor_style = Some(style);
+        }
+        let event = tokio::select! {
+            Some(input) = keys.next() => match input? {
+                // Windows also reports key releases
+                TermEvent::Key(key) if key.kind != KeyEventKind::Release => Event::Key(key),
+                TermEvent::Mouse(mouse) => match pane_mouse(terminal.size()?, mouse, &state) {
+                    Some(mouse) => Event::Mouse(mouse),
+                    None => continue,
+                },
+                _ => continue,
+            },
+            Some(msg) = finished.recv() => Event::Msg(msg),
+        };
+        let effects = update(&mut state, event);
+        start(&runner, &sender, effects);
+    }
+    Ok(state)
+}
+
+/// A left click or turn of the wheel, in terms of the pane it is over.
+fn pane_mouse(size: Size, mouse: MouseEvent, state: &AppState) -> Option<Mouse> {
+    let action = match mouse.kind {
+        MouseEventKind::Down(MouseButton::Left) => MouseAction::Click,
+        MouseEventKind::ScrollUp => MouseAction::ScrollUp,
+        MouseEventKind::ScrollDown => MouseAction::ScrollDown,
+        _ => return None,
+    };
+    let (pane, row) = ui::pane_at(size, Position::new(mouse.column, mouse.row), state)?;
+    Some(Mouse { action, pane, row })
+}
+
+/// Starts background work, which reports back through the sender when done.
+fn start(runner: &Rc<AppRunner>, sender: &mpsc::UnboundedSender<Msg>, effects: Vec<Effect>) {
+    for effect in effects {
+        let runner = runner.clone();
+        let sender = sender.clone();
+        tokio::task::spawn_local(async move {
+            // The receiver only goes away when the app quits
+            let _ = sender.send(runner.run(effect).await);
+        });
+    }
 }
