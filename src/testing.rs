@@ -41,3 +41,42 @@ pub fn schema() -> Schema {
         }],
     }
 }
+
+/// Resource Manager listing the clusters it was given.
+pub struct FakeManagement {
+    pub clusters: Vec<Cluster>,
+}
+
+impl crate::management::Management for FakeManagement {
+    async fn list_clusters(&self, _subscription: Option<&str>) -> anyhow::Result<Vec<Cluster>> {
+        Ok(self.clusters.clone())
+    }
+}
+
+/// Clusters answering the queries they were given answers for, and failing the rest.
+#[derive(Default)]
+pub struct FakeData {
+    answers: Vec<(String, crate::kusto::QueryResponse)>,
+}
+
+impl FakeData {
+    pub fn answering(mut self, text: &str, response: crate::kusto::QueryResponse) -> Self {
+        self.answers.push((text.into(), response));
+        self
+    }
+}
+
+impl crate::kusto::DataPlane for FakeData {
+    async fn execute(
+        &self,
+        _cluster: &str,
+        _database: &str,
+        text: &str,
+    ) -> anyhow::Result<crate::kusto::QueryResponse> {
+        self.answers
+            .iter()
+            .find(|(question, _)| question == text)
+            .map(|(_, answer)| answer.clone())
+            .ok_or_else(|| anyhow::anyhow!("no answer for {text}"))
+    }
+}

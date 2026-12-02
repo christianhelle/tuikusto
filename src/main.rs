@@ -11,6 +11,8 @@ mod credential;
 #[allow(dead_code)] // Used once the query editor is drawn
 mod editor;
 #[allow(dead_code)]
+mod effects;
+#[allow(dead_code)]
 mod export;
 #[allow(dead_code)]
 mod grid;
