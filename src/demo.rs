@@ -530,15 +530,20 @@ fn schema_database(text: &str) -> Option<&str> {
 }
 
 fn query(database: &str, text: &str) -> anyhow::Result<QueryResponse> {
+    let (table, scanned) = run(database, text, 0)?;
+    Ok(response(vec![table], scanned))
+}
+
+fn run(database: &str, text: &str, depth: usize) -> anyhow::Result<(DataTable, usize)> {
     let pipeline = pipeline(text);
     let source = pipeline
         .first()
         .context("demo: write a query such as StormEvents | take 10")?;
-    let (mut table, scanned) = source_table(database, source)?;
+    let (mut table, scanned) = source_table(database, source, depth)?;
     for operation in pipeline.iter().skip(1) {
         apply(&mut table, operation);
     }
-    Ok(response(vec![table], scanned))
+    Ok((table, scanned))
 }
 
 fn apply(table: &mut DataTable, operation: &str) {
@@ -1023,17 +1028,71 @@ fn split_commas(text: &str) -> Vec<String> {
     parts
 }
 
-fn source_table(database: &str, source: &str) -> anyhow::Result<(DataTable, usize)> {
+fn source_table(database: &str, source: &str, depth: usize) -> anyhow::Result<(DataTable, usize)> {
+    if depth > 4 {
+        bail!("demo: the sample functions call each other too deeply");
+    }
     let name = source_name(source);
-    let spec = specs(database)
+    if let Some(spec) = specs(database)
         .iter()
         .find(|spec| spec.name.eq_ignore_ascii_case(&name))
-        .with_context(|| {
-            format!("demo: no sample table called `{name}` in {database}; try StormEvents")
-        })?;
-    let table = spec.data();
-    let scanned = table.rows.len();
-    Ok((table, scanned))
+    {
+        let table = spec.data();
+        let scanned = table.rows.len();
+        return Ok((table, scanned));
+    }
+    if let Some(function) = functions(database)
+        .iter()
+        .find(|function| function.name.eq_ignore_ascii_case(&name))
+    {
+        let body = expand(function, source);
+        return run(database, &body, depth + 1);
+    }
+    bail!("demo: no sample table called `{name}` in {database}; try StormEvents")
+}
+
+/// A stored function's body with its argument put in place.
+fn expand(function: &FunctionSpec, source: &str) -> String {
+    let body = function
+        .body
+        .trim()
+        .trim_start_matches('{')
+        .trim_end_matches('}')
+        .trim();
+    if function.parameter.is_empty() {
+        return body.to_string();
+    }
+    match call_arguments(source).first() {
+        Some(argument) => body.replace(function.parameter, &kql_literal(argument)),
+        None => body.to_string(),
+    }
+}
+
+fn call_arguments(source: &str) -> Vec<String> {
+    let Some(start) = source.find('(') else {
+        return Vec::new();
+    };
+    let Some(end) = source.rfind(')') else {
+        return Vec::new();
+    };
+    if end <= start {
+        return Vec::new();
+    }
+    split_commas(&source[start + 1..end])
+}
+
+fn kql_literal(text: &str) -> String {
+    let text = text.trim();
+    if text.starts_with('"')
+        || text.starts_with('\'')
+        || text.starts_with("datetime(")
+        || text.parse::<f64>().is_ok()
+        || text.eq_ignore_ascii_case("true")
+        || text.eq_ignore_ascii_case("false")
+    {
+        return text.to_string();
+    }
+    format!("\"{text}\"")
 }
 
 /// The query split at its pipes, with comments and empty lines left out.
@@ -1369,6 +1428,22 @@ mod tests {
         .unwrap();
         let table = &tables(&response)[0];
         assert_eq!(table.rows[0], vec![json!(4), json!("Texas")]);
+    }
+
+    #[test]
+    fn expands_a_sample_function() {
+        let response = answer(SAMPLES, "StormsIn(\"Texas\") | take 2").unwrap();
+        let table = &tables(&response)[0];
+        assert_eq!(table.rows.len(), 2);
+        assert!(table.rows.iter().all(|row| row[2] == json!("Texas")));
+    }
+
+    #[test]
+    fn expands_a_sample_function_without_arguments() {
+        let response = answer(SALES, "RevenueByRegion() | order by sum_Revenue desc").unwrap();
+        let table = &tables(&response)[0];
+        assert_eq!(table.rows.len(), 4);
+        assert_eq!(table.rows[0][1], json!("East"));
     }
 
     #[test]
