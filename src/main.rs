@@ -11,6 +11,8 @@ mod kusto;
 #[allow(dead_code)]
 mod management;
 #[allow(dead_code)]
+mod schema;
+#[allow(dead_code)]
 mod vim;
 
 use clap::Parser;
