@@ -115,7 +115,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
 /// Browses the built-in sample cluster without Azure or a saved session.
 async fn run_demo() -> anyhow::Result<()> {
     let runner = Runner::new(demo::DemoManagement, demo::DemoData, None);
-    show(runner, AppState::with_clusters(None), None).await
+    show(runner, demo::start(), None).await
 }
 
 /// Runs the terminal UI until the user quits, then restores the terminal

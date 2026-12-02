@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::kusto::{Column, DataPlane, DataTable, QueryResponse, QueryStats, is_command};
 use crate::management::{Cluster, Management};
+use crate::state::{AppState, Effect};
 
 /// The demo cluster's name and address.
 pub const CLUSTER: &str = "help";
@@ -44,6 +45,21 @@ impl DataPlane for DemoData {
     ) -> anyhow::Result<QueryResponse> {
         answer(database, text)
     }
+}
+
+/// The app as the demo starts: the sample cluster opening `Samples`, with a
+/// query ready to run.
+pub fn start() -> (AppState, Vec<Effect>) {
+    let (mut state, effects) = AppState::with_clusters(None);
+    state.reopen = vec![(URI.into(), SAMPLES.into())];
+    if let Some(tab) = state.tabs.first_mut() {
+        tab.cluster = Some(URI.into());
+        tab.cluster_name = CLUSTER.into();
+        tab.database = Some(SAMPLES.into());
+        tab.editor
+            .set_text("StormEvents\n| where State == \"Texas\"\n| take 10");
+    }
+    (state, effects)
 }
 
 /// A sample table or materialized view.
@@ -1153,6 +1169,17 @@ mod tests {
 
     fn tables(response: &QueryResponse) -> &[DataTable] {
         &response.tables
+    }
+
+    #[test]
+    fn starts_on_the_samples_database_with_a_sample_query() {
+        let (state, effects) = start();
+        assert_eq!(effects, vec![Effect::ListClusters]);
+        assert_eq!(state.reopen, vec![(URI.to_string(), SAMPLES.to_string())]);
+        let tab = state.current();
+        assert_eq!(tab.cluster.as_deref(), Some(URI));
+        assert_eq!(tab.database.as_deref(), Some(SAMPLES));
+        assert!(tab.editor.text().contains("StormEvents"));
     }
 
     #[tokio::test]
