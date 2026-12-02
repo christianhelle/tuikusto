@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Characters typed with AltGr, such as `|` on a Nordic keyboard, appear in the query editor instead of being dropped.
 - The Windows install script stops and says why when it cannot find or download a release, rather than reporting the install as complete.
 
 ## [0.1.0] - 2026-12-02
