@@ -1062,7 +1062,8 @@ fn expand(function: &FunctionSpec, source: &str) -> String {
     if function.parameter.is_empty() {
         return body.to_string();
     }
-    match call_arguments(source).first() {
+    let call = source.rsplit('.').next().unwrap_or(source);
+    match call_arguments(call).first() {
         Some(argument) => body.replace(function.parameter, &kql_literal(argument)),
         None => body.to_string(),
     }
@@ -1475,6 +1476,18 @@ mod tests {
         let table = &tables(&response)[0];
         assert_eq!(table.rows.len(), 2);
         assert!(table.rows.iter().all(|row| row[2] == json!("Texas")));
+    }
+
+    #[test]
+    fn expands_a_function_with_a_database_prefix() {
+        let response = answer(
+            SAMPLES,
+            "database(\"Samples\").StormsIn(\"Texas\") | take 1",
+        )
+        .unwrap();
+        let table = &tables(&response)[0];
+        assert_eq!(table.rows.len(), 1);
+        assert_eq!(table.rows[0][2], json!("Texas"));
     }
 
     #[test]
